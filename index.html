@@ -53,7 +53,7 @@
 <div class="container">
   <h2>🎬 2D कार्टून वीडियो एजेंट (50+ सेकंड)</h2>
 
-  <label>1. Gemini API Key (सिर्फ 1 बार डालें, सेव रहेगी)</label>
+  <label>1. Gemini API Key (वैकल्पिक — न चलने पर बैकअप स्क्रिप्ट काम करेगी)</label>
   <input type="password" id="apiKey" placeholder="AIzaSy..." />
 
   <label>2. वीडियो का टॉपिक लिखें</label>
@@ -124,9 +124,52 @@
     });
   }
 
-  // Gemini API से 7 सीन्स (50+ सेकंड) की कहानी व शायरी जनरेट करना
+  // बैकअप स्क्रिप्ट जनरेटर (यदि Gemini API काम न करे तब भी 7 सीन्स तैयार करेगा)
+  function buildFallbackScenes(topic, hasCustomChar) {
+    const cleanTopic = topic || "संघर्ष और उम्मीद";
+    const charDesc = hasCustomChar
+      ? "2D Indian village cartoon background, rural mud house courtyard, warm sunlight, no text"
+      : "2D Indian village cartoon man in yellow shirt and white dhoti in rural courtyard, warm colors, no text";
+
+    return [
+      {
+        narration: `${cleanTopic} की यह कहानी हर उस दिल के लिए है जो खामोशी से मेहनत करता है।`,
+        image_prompt: charDesc
+      },
+      {
+        narration: `सुबह की पहली किरण के साथ ही उम्मीदें आँखों में चमकने लगती हैं, चाहे हालात कितने भी कठिन हों।`,
+        image_prompt: `${charDesc}, morning sunrise over green fields`
+      },
+      {
+        narration: `धूप हो या बारिश, पसीने की हर बूँद अपने भीतर एक नया सपना संजोकर रखती है।`,
+        image_prompt: `${charDesc}, working hard in village farm`
+      },
+      {
+        narration: `मंज़िल दूर सही पर हौसलों में जान बाकी है, टूटकर भी जो मुस्कुराए वही इंसान बाकी है।`,
+        image_prompt: `${charDesc}, sitting near wooden cot thinking hopefully`
+      },
+      {
+        narration: `लोगों की बातों ने कई बार राह रोकी, पर सच्ची लगन ने हर मुश्किल को पीछे छोड़ दिया।`,
+        image_prompt: `${charDesc}, walking along rural path at dusk`
+      },
+      {
+        narration: `वक्त बदलता ज़रूर है, बस सब्र का दामन थामे रखो, हर रात के बाद एक सुनहरी सुबह आती है।`,
+        image_prompt: `${charDesc}, golden evening sky over Indian village`
+      },
+      {
+        narration: `मेहनत कभी बेकार नहीं जाती मेरे दोस्त, आज का संघर्ष ही कल की पहचान बनता है।`,
+        image_prompt: `${charDesc}, smiling with hope in village courtyard`
+      }
+    ];
+  }
+
+  // Gemini API से 7 सीन्स (50+ सेकंड) की कहानी व शायरी जनरेट करना (बैकअप के साथ)
   async function generateScenes(apiKey, topic, hasCustomChar) {
-    const cleanKey = apiKey.trim();
+    const cleanKey = (apiKey || "").trim();
+    if (!cleanKey) {
+      return buildFallbackScenes(topic, hasCustomChar);
+    }
+
     const charRule = hasCustomChar
       ? "यूज़र ने अपना कैरेक्टर दिया है, इसलिए image_prompt में सिर्फ 2D भारतीय ग्रामीण बैकग्राउंड (गाँव का घर, आँगन, खेत) का वर्णन करें।"
       : "image_prompt में 2D भारतीय ग्रामीण कार्टून पात्र (पीली शर्ट व धोती में युवक या साड़ी में महिला) और गाँव का दृश्य शामिल करें।";
@@ -149,7 +192,6 @@ ${charRule}
 }`;
 
     const modelsToTry = ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-2.5-flash"];
-    let lastErrorMsg = "अपनी API Key जाँचें।";
 
     for (const modelName of modelsToTry) {
       try {
@@ -164,13 +206,9 @@ ${charRule}
           }
         );
 
+        if (!res.ok) continue;
+
         const data = await res.json();
-
-        if (!res.ok) {
-          lastErrorMsg = data?.error?.message || `HTTP ${res.status}`;
-          continue;
-        }
-
         const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
         const cleanedJson = rawText
           .replace(/```json/gi, "")
@@ -179,21 +217,20 @@ ${charRule}
 
         const startIdx = cleanedJson.indexOf("{");
         const endIdx = cleanedJson.lastIndexOf("}");
-        if (startIdx === -1 || endIdx === -1) {
-          lastErrorMsg = "JSON फॉर्मेट नहीं मिल सका।";
-          continue;
-        }
+        if (startIdx === -1 || endIdx === -1) continue;
 
         const parsed = JSON.parse(cleanedJson.slice(startIdx, endIdx + 1));
         if (Array.isArray(parsed.scenes) && parsed.scenes.length > 0) {
           return parsed.scenes;
         }
       } catch (e) {
-        lastErrorMsg = e.message || lastErrorMsg;
+        // अगले मॉडल या बैकअप पर जाएँ
       }
     }
 
-    throw new Error("Gemini API त्रुटि (" + lastErrorMsg + ")। अपनी API Key जाँचें।");
+    // यदि API Key से जवाब नहीं मिला, तो बैकअप स्क्रिप्ट का उपयोग करें
+    setStatus("⚠️ Gemini API से जवाब नहीं मिला, बैकअप स्क्रिप्ट से कहानी और शायरी बनाई जा रही है...");
+    return buildFallbackScenes(topic, hasCustomChar);
   }
 
   // टेक्स्ट को स्क्रीन पर लाइनों में बाँटना
@@ -212,7 +249,6 @@ ${charRule}
     }
     lines.push(line.trim());
 
-    // टेक्स्ट के पीछे हल्का काला बॉक्स (पढ़ने में आसानी के लिए)
     const boxHeight = lines.length * lineHeight + 24;
     ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
     ctx.fillRect(x - maxWidth / 2 - 16, y - lineHeight, maxWidth + 32, boxHeight);
@@ -241,7 +277,6 @@ ${charRule}
     const charFile = document.getElementById("charUpload").files[0];
     const btn = document.getElementById("startBtn");
 
-    if (!apiKey) return alert("कृपया पहले अपनी Gemini API Key डालें!");
     if (!topic) return alert("कृपया वीडियो का टॉपिक लिखें!");
 
     btn.disabled = true;
@@ -259,7 +294,7 @@ ${charRule}
     }
 
     try {
-      setStatus("1/3 ✍️ Gemini से कहानी और शायरी की स्क्रिप्ट बन रही है...");
+      setStatus("1/3 ✍️ कहानी और शायरी की स्क्रिप्ट तैयार हो रही है...");
       const customChar = await loadCustomCharacter(charFile);
       const scenes = await generateScenes(apiKey, topic, Boolean(customChar));
 
@@ -273,7 +308,6 @@ ${charRule}
 
       setStatus("3/3 🎥 52+ सेकंड का कार्टून वीडियो रिकॉर्ड हो रहा है, कृपया टैब बंद न करें...");
 
-      // Canvas वीडियो रिकॉर्डिंग शुरू करना
       const stream = canvas.captureStream(30);
       const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
       const chunks = [];
@@ -305,7 +339,6 @@ ${charRule}
             ctx.fillStyle = "#1a1a1a";
             ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-            // स्मूद ज़ूम इफ़ेक्ट के साथ कार्टून सीन दिखाना
             if (item.img) {
               const scale = 1 + progress * 0.08;
               const w = canvas.width * scale;
@@ -315,7 +348,6 @@ ${charRule}
               ctx.drawImage(item.img, dx, dy, w, h);
             }
 
-            // यदि यूज़र ने अपना कैरेक्टर अपलोड किया है, तो उसे हल्की एनिमेशन गति के साथ दिखाना
             if (customChar) {
               const bobY = Math.sin(elapsed / 250) * 8;
               const charW = canvas.width * 0.32;
@@ -329,7 +361,6 @@ ${charRule}
               );
             }
 
-            // नीचे हिंदी शायरी / संवाद सबटाइटल
             ctx.font = `bold ${Math.round(canvas.width * 0.028)}px sans-serif`;
             ctx.textAlign = "center";
             drawWrappedText(
