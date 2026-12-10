@@ -126,18 +126,19 @@
 
   // Gemini API से 7 सीन्स (50+ सेकंड) की कहानी व शायरी जनरेट करना
   async function generateScenes(apiKey, topic, hasCustomChar) {
+    const cleanKey = apiKey.trim();
     const charRule = hasCustomChar
       ? "यूज़र ने अपना कैरेक्टर दिया है, इसलिए image_prompt में सिर्फ 2D भारतीय ग्रामीण बैकग्राउंड (गाँव का घर, आँगन, खेत) का वर्णन करें।"
       : "image_prompt में 2D भारतीय ग्रामीण कार्टून पात्र (पीली शर्ट व धोती में युवक या साड़ी में महिला) और गाँव का दृश्य शामिल करें।";
 
-    const systemPrompt = `
+    const promptText = `
 तुम एक 2D भारतीय कार्टून वीडियो डायरेक्टर हो।
 टॉपिक: "${topic}"
 इस पर एक भावुक कहानी और बीच-बीच में सुंदर हिंदी शायरी लिखो।
 वीडियो कम से कम 52 से 60 सेकंड का होना चाहिए, इसलिए ठीक 7 सीन्स (Scenes) बनाओ (हर सीन ~7.5 से 8.5 सेकंड का)।
 ${charRule}
 
-केवल शुद्ध JSON आउटपुट दो:
+केवल शुद्ध JSON आउटपुट दो (बिना \`\`\`json के):
 {
   "scenes": [
     {
@@ -147,22 +148,52 @@ ${charRule}
   ]
 }`;
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: systemPrompt }] }],
-          generationConfig: { responseMimeType: "application/json" }
-        })
-      }
-    );
+    const modelsToTry = ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-2.5-flash"];
+    let lastErrorMsg = "अपनी API Key जाँचें।";
 
-    if (!res.ok) throw new Error("Gemini API त्रुटि: अपनी API Key जाँचें।");
-    const data = await res.json();
-    const jsonText = data.candidates[0].content.parts[0].text;
-    return JSON.parse(jsonText).scenes;
+    for (const modelName of modelsToTry) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(cleanKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: promptText }] }]
+            })
+          }
+        );
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          lastErrorMsg = data?.error?.message || `HTTP ${res.status}`;
+          continue;
+        }
+
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        const cleanedJson = rawText
+          .replace(/```json/gi, "")
+          .replace(/```/g, "")
+          .trim();
+
+        const startIdx = cleanedJson.indexOf("{");
+        const endIdx = cleanedJson.lastIndexOf("}");
+        if (startIdx === -1 || endIdx === -1) {
+          lastErrorMsg = "JSON फॉर्मेट नहीं मिल सका।";
+          continue;
+        }
+
+        const parsed = JSON.parse(cleanedJson.slice(startIdx, endIdx + 1));
+        if (Array.isArray(parsed.scenes) && parsed.scenes.length > 0) {
+          return parsed.scenes;
+        }
+      } catch (e) {
+        lastErrorMsg = e.message || lastErrorMsg;
+      }
+    }
+
+    throw new Error("Gemini API त्रुटि (" + lastErrorMsg + ")। अपनी API Key जाँचें।");
   }
 
   // टेक्स्ट को स्क्रीन पर लाइनों में बाँटना
